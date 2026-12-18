@@ -253,3 +253,93 @@ four bytes), archive image sizes, and availability of `file`, `simg2img`,
 `lpdump`, `unpack_bootimg`, and `avbtool`. No large images need to be
 extracted for that initial check. No phone writes or unlock operations have
 occurred.
+
+### Boot image, AVB, and sparse-image inspection (2026-12-18)
+
+Host-side inspection tools are installed on the user's NixOS system:
+`file`, `simg2img`, `lpdump`, `unpack_bootimg`, and `avbtool`.
+
+The following archive image signatures were observed:
+
+- `boot.img`: `41 4e 44 52` (`ANDR` Android boot image).
+- `dtbo.img`: `d7 b7 ab 1e` (DTBO image magic).
+- `super.img`, `vendor.img`, `system_other.img`: `3a ff 26 ed`
+  (Android sparse-image magic).
+- `vbmeta.img`, `vbmeta_system.img`, `vbmeta_vendor.img`: `AVB0`.
+
+Sparse headers (4 KiB blocks):
+
+- `super.img`: version 1.0, 2,097,152 blocks = 8 GiB expanded,
+  8,174 chunks, checksum field zero.
+- `vendor.img`: version 1.0, 203,343 blocks = 832,892,928 bytes
+  expanded, 21 chunks, checksum field zero.
+- `system_other.img`: version 1.0, 35,548 blocks = 145,604,608 bytes
+  expanded, 9 chunks, checksum field zero.
+
+`super.img`'s expanded size exactly matches the scatter's 8 GiB `super`
+partition. Sparse container size is not the same as expanded image size.
+
+`unpack_bootimg` reported for `boot.img`: Android boot image header v2,
+page size 2048, kernel size 11,348,094 bytes, ramdisk size 12,002,863
+bytes, DTB size 116,032 bytes, kernel load address `0x40080000`,
+ramdisk load address `0x47c80000`, kernel tags/DTB address `0x4bc80000`,
+header OS version 12.0.0, patch level 2023-10, command line
+`bootopt=64S3,32N2,64N2 buildvariant=user`. The boot-header OS-version
+field alone must not be used to infer the installed Android release.
+
+`avbtool info_image` results:
+
+- All three vbmeta images report libavb minimum version 1.0, algorithm
+  `SHA256_RSA2048`, rollback index 10, flags 0, release `avbtool 1.2.0`.
+- Top-level `vbmeta.img` public-key SHA-1:
+  `d0b62852033e8c92091604dec649220cf8f5266f`. It has chained partition
+  descriptors for `boot` (rollback location 3), `vbmeta_system`
+  (location 2), and `vbmeta_vendor` (location 4), plus a hash descriptor
+  for `dtbo` (image size 1,567,648 bytes).
+- `vbmeta_system.img` public-key SHA-1:
+  `8f7e8bf035bb268afa19d163c56ffd27e16fe4bd`. Its properties declare
+  Android 13, fingerprint
+  `motorola/penangf_g/penangf:13/THAS33.31-32-1/130:user/release-keys`,
+  and security patch `2023-10-05`. It contains hashtree descriptors for
+  `product` (image size 2,333,831,168 bytes) and `system`
+  (2,483,073,024 bytes).
+- `vbmeta_vendor.img` public-key SHA-1:
+  `2cea7401ac1a4640222fd71005bde245035486c0`. Its properties declare
+  vendor fingerprint
+  `motorola/vnd_penangf/penangf:12/THAS33.31-32-1/130:user/release-keys`,
+  vendor OS version 12, and security patch `2023-10-05`. It contains a
+  hashtree descriptor for logical partition `vendor` (image size
+  819,666,944 bytes).
+
+The system AVB metadata declares Android 13, while the vendor metadata and
+boot image header carry Android 12 version fields. These are separate
+metadata fields; do not interpret the boot header/vendor version as proof
+that the system is Android 12.
+
+### Important firmware identity discrepancy
+
+The handset's observed build is `THA33.31-32`, incremental `91`, with
+fingerprint `motorola/penangf_gpn/penangf:13/THA33.31-32/91:user/release-keys`
+(as recorded earlier). The candidate archive's AVB system/product fingerprint
+is `motorola/penangf_g/penangf:13/THAS33.31-32-1/130:user/release-keys`;
+its vendor fingerprint uses `motorola/vnd_penangf/penangf:12/.../130`.
+This is a meaningful build/product-fingerprint and incremental-version
+difference. It does not by itself prove incompatibility, but exact carrier
+and firmware compatibility remain unverified. Do not describe this archive
+as an exact installed-build match or flash it as recovery firmware until the
+difference is resolved.
+
+The scatter contains `vendor_boot_a` and `vendor_boot_b`, but no separate
+physical `vendor` partition entry; the physical `super` partition is
+flashable. `vbmeta_vendor` nevertheless authenticates a logical partition
+named `vendor`. The archive separately contains `vendor.img`, but the
+provided batch script does not flash it as a separate target. Treat it as
+an image associated with the dynamic-partition layout; inspect the LP
+metadata inside `super.img` before deciding how it relates to the separate
+archive file. Do not flash `vendor.img` independently based only on its
+filename or AVB descriptor.
+
+Next safe host-side step: inspect/extract the LP metadata from `super.img`
+using the installed Android sparse/LP tools, after checking available disk
+space. Avoid converting the full 8 GiB sparse image unless necessary. No
+phone unlock, flash, erase, format, or raw partition read has occurred.

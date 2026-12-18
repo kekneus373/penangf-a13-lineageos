@@ -380,3 +380,54 @@ and vbmeta images; report archive sizes; check whether `file`, `simg2img`,
 `lpdump`, `unpack_bootimg`, and `avbtool` are installed. Do not extract huge
 images yet unless the format check indicates a need. No unlock, flash, erase,
 format, or raw partition read has occurred.
+
+### Boot image / AVB / sparse-image findings (2026-12-18)
+
+The user inspected archive image signatures and AVB metadata on NixOS.
+Available tools: `file`, `simg2img`, `lpdump`, `unpack_bootimg`, `avbtool`.
+
+Image signatures: `boot.img` = Android `ANDR`; `dtbo.img` = DTBO magic;
+`super.img`, `vendor.img`, `system_other.img` = Android sparse magic;
+all three vbmeta images = `AVB0`.
+
+Sparse headers use 4096-byte blocks:
+- `super.img`: 2,097,152 blocks = 8 GiB expanded; 8,174 chunks.
+- `vendor.img`: 203,343 blocks = 832,892,928 bytes expanded; 21 chunks.
+- `system_other.img`: 35,548 blocks = 145,604,608 bytes expanded; 9 chunks.
+The expanded `super.img` size matches the scatter's 8 GiB `super` partition.
+
+Boot image: header v2, page size 2048, kernel 11,348,094 bytes, ramdisk
+12,002,863 bytes, DTB 116,032 bytes, header OS version 12.0.0, patch
+2023-10, cmdline `bootopt=64S3,32N2,64N2 buildvariant=user`. Do not infer
+system Android version from the boot-header OS-version field.
+
+AVB: three vbmeta images use `SHA256_RSA2048`, minimum libavb 1.0,
+rollback index 10, flags 0, release `avbtool 1.2.0`. Top-level vbmeta
+chains `boot`, `vbmeta_system`, `vbmeta_vendor` and has a `dtbo` hash
+descriptor. System vbmeta properties declare Android 13, fingerprint
+`motorola/penangf_g/penangf:13/THAS33.31-32-1/130:user/release-keys`,
+patch `2023-10-05`; hashtrees cover logical `product` and `system`.
+Vendor vbmeta properties declare vendor OS 12, fingerprint
+`motorola/vnd_penangf/penangf:12/THAS33.31-32-1/130:user/release-keys`,
+patch `2023-10-05`; hashtree covers logical `vendor`. Preserve public-key
+SHA-1 values in README if needed; no private keys are present/identified.
+
+Important mismatch: handset build is `THA33.31-32`, incremental `91`,
+fingerprint `motorola/penangf_gpn/penangf:13/THA33.31-32/91:user/release-keys`;
+archive AVB system/product fingerprint is `motorola/penangf_g/penangf:13/THAS33.31-32-1/130:user/release-keys`, and vendor fingerprint uses
+`motorola/vnd_penangf/.../130`. This does not conclusively prove
+incompatibility, but exact carrier/build compatibility is unresolved.
+Do not call the archive an exact build match or flash it as recovery until
+this discrepancy is resolved.
+
+Scatter has `vendor_boot_a/b` entries but no separate physical `vendor`
+partition entry; `super` is the physical dynamic-partition container.
+`vbmeta_vendor` authenticates logical partition `vendor`. A separate
+sparse `vendor.img` exists in the ZIP, but the included batch script does
+not flash it separately. Inspect LP metadata in `super.img` before
+interpreting or using `vendor.img`; never flash it independently by
+filename assumption.
+
+Next: inspect LP metadata in `super.img` using installed tools, checking
+free disk space first and avoiding a full 8 GiB conversion unless needed.
+No unlock, flash, erase, format, or raw partition read has occurred.
