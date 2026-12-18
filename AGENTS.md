@@ -261,23 +261,22 @@ WebView/browser/keyboard/default app availability.
 recovery planning. No unlock or flash has occurred.**
 
 The user has supplied the archive's batch script, checksum config,
-scatter header, and partition map. The key findings: - Batch script
-targets `_a` images, flashes `super`, erases userdata, and flashes a
-preloader. It is not safe to run as-is. - Scatter identifies MT6768 /
-`penangf` / EMMC and lists unique partitions, but its mapping is not yet
-independently verified against the phone. - Archive integrity test
-passed, but authenticity and exact build compatibility remain open.
+scatter header, and partition map. The batch script targets `_a` images,
+flashes `super`, erases userdata, and flashes a preloader; it is not safe
+to run as-is. The scatter identifies
+MT6768 / `penangf` / EMMC. Selected partition sizes have now been compared
+with live handset symlink targets and match structurally. ADB shell cannot
+read the sensitive raw partitions. Archive integrity passed, but authenticity
+and exact build compatibility remain open.
 
-Next work: 1. Parse the archive's `RSA_User_Version_scatter` and other
-metadata to identify the intended software version/variant. 2. Inspect
-`vendor.map`, installed-files lists, and checksum tooling/configuration
-without running binaries. 3. Compare partition names/sizes with
-read-only device-reported partition metadata where available; do not
-write anything. 4. Research a supported locked-bootloader readback
-method for this exact MT6768 Motorola variant. Do not improvise SP Flash
-Tool/MTKClient operations or bypass authentication. 5. Only after that
-decide whether the candidate firmware can serve as a restore package and
-whether a complete device-unique backup is feasible.
+Next work: 1. Run the pending host-side image signature/size inspection and
+check image-analysis tool availability. 2. Parse `RSA_User_Version_scatter`
+and inspect `vendor.map` / remaining metadata to identify intended
+version/variant. 3. Research a supported locked-bootloader readback method
+for this exact MT6768 Motorola variant. Do not improvise SP Flash Tool /
+MTKClient operations or bypass authentication. 4. Only then decide whether
+the candidate firmware can serve as a restore package and whether a complete
+device-unique backup is feasible.
 
 ## Safety / prohibited shortcuts
 
@@ -291,3 +290,93 @@ whether a complete device-unique backup is feasible.
 -   Do not use `pm uninstall` against all `com.google.*` packages.
 -   Do not treat a successful ZIP test or locally computed SHA-256 as
     proof of vendor authenticity.
+
+## New findings recorded 2026-12-18
+
+### Live block-node access and permissions
+
+The handset's live `/dev/block/by-name` symlinks were enumerated over ADB.
+Selected actual mappings include:
+
+- `boot_a` -> `/dev/block/mmcblk0p28`; `boot_b` -> `/dev/block/mmcblk0p57`
+- `vbmeta_a/b` -> `mmcblk0p8` / `mmcblk0p11`
+- `vbmeta_system_a/b` -> `mmcblk0p9` / `mmcblk0p12`
+- `vbmeta_vendor_a/b` -> `mmcblk0p10` / `mmcblk0p13`
+- `nvcfg` -> `mmcblk0p16`; `nvdata` -> `mmcblk0p17`
+- `persist` -> `mmcblk0p18`; `proinfo` -> `mmcblk0p33`
+- `nvram` -> `mmcblk0p35`; `rfcal` -> `mmcblk0p36`; `cid` -> `mmcblk0p37`
+- `super` -> `mmcblk0p62`; `userdata` -> `mmcblk0p63`
+- `preloader_a` -> `/dev/block/mmcblk0boot0`; `preloader_b` ->
+  `/dev/block/mmcblk0boot1`
+- Separate `preloader_raw_a/b` aliases point to `/dev/block/mapper/pl_a`
+  and `/dev/block/mapper/pl_b` respectively.
+
+This list is a subset; consult the conversation's captured full listing if
+additional entries are needed. The `preloader_*` names refer to distinct
+eMMC boot-region and mapper representations; do not read/write them casually
+or treat them as interchangeable.
+
+ADB diagnostics show `uid=2000(shell)`, SELinux context `u:r:shell:s0`, and
+no accessible `su` command. Sensitive block nodes are inaccessible to this
+user: `cid`, `nvcfg`, `nvdata`, `persist`, `rfcal`, and `super` appeared as
+`root:root` mode `0600`; `nvram` and `proinfo` appeared as `root:system`
+mode `0660`. `blockdev --getsize64` returned `Permission denied` for the
+selected partitions; `/proc/partitions` was also denied. Do not attempt
+permission changes or privilege bypass. No partition sizes were obtained
+from the running handset and no raw partition data was read.
+
+### Scatter/live-map comparison
+
+The supplied `MT6768_Android_scatter.txt` header declares platform `MT6768`,
+project `penangf`, storage `EMMC`. Selected partition sizes agree with the
+scatter and live symlink map:
+
+| Partition | Scatter size | Live block node |
+|---|---:|---|
+| `nvcfg` | 32 MiB | `mmcblk0p16` |
+| `nvdata` | 64 MiB | `mmcblk0p17` |
+| `persist` | 48 MiB | `mmcblk0p18` |
+| `proinfo` | 3 MiB | `mmcblk0p33` |
+| `nvram` | 64 MiB | `mmcblk0p35` |
+| `rfcal` | 3 MiB | `mmcblk0p36` |
+| `cid` | 128 KiB | `mmcblk0p37` |
+| `super` | 8 GiB | `mmcblk0p62` |
+
+This is a strong structural match, not proof of exact carrier/build match,
+firmware authenticity, or image flashability. The live output gives symlink
+targets only; it did not verify raw partition sizes/content.
+
+The scatter has A/B partition entries. The candidate archive supplies
+images for many A-side entries, while corresponding B-side entries are
+`file_name: NONE` / `is_download: false`. `vendor_boot_a` and
+`vendor_boot_b` are listed without supplied images. The included batch file
+writes A-side partitions and `super`; the handset's active slot is B. Never
+assume this script restores both slots or safely handles the handset's
+Virtual A/B/dynamic-partition state.
+
+### Checksum tool and vendor contents
+
+`Checksum.ini`: `VERSION=V1`, `TOOL=v5.2228.00`,
+`Change_ID=1697040440`, `CHECKSUM_SWITCH=1`; entries are short hexadecimal
+values associated with the batch's image list. Treat these as vendor-tool
+checksums, not cryptographic authentication. `CheckSum_Gen` was extracted
+to `/tmp/penangf-CheckSum_Gen` and identified as a dynamically linked
+x86-64 ELF (BuildID
+`ce498b61853543a266c1452a13d1562126ea22c4`). Its strings reference
+`libflashtool.so` and MediaTek scatter/Download Agent functions. It has not
+been executed; algorithm is unknown.
+
+The vendor installed-files listing includes Mali GLES libraries, MediaTek
+radio/RIL components, camera HAL and sensor tuning, neural-network libraries,
+Wi-Fi driver modules, and Widevine DRM. Preserve the matching vendor stack
+when evaluating a system-only ROM/GSI approach; do not infer compatibility
+from inventory alone.
+
+### Current next step
+
+Run host-side read-only image inspection: identify first four bytes/signatures
+of `boot.img`, `dtbo.img`, `super.img`, `vendor.img`, `system_other.img`,
+and vbmeta images; report archive sizes; check whether `file`, `simg2img`,
+`lpdump`, `unpack_bootimg`, and `avbtool` are installed. Do not extract huge
+images yet unless the format check indicates a need. No unlock, flash, erase,
+format, or raw partition read has occurred.

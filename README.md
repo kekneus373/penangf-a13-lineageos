@@ -65,6 +65,8 @@ planning`</badge>`{=html}
 -   [x] Candidate TELEU stock firmware downloaded.
 -   [x] ZIP integrity test passed.
 -   [x] Firmware batch script and scatter file inspected.
+-   [x] Selected scatter partition sizes compared with live handset block-node mappings.
+-   [x] ADB raw-partition permission limitations documented.
 -   [ ] Verify firmware archive provenance and exact build/variant
     compatibility.
 -   [ ] Establish safe backup/readback of device-unique partitions.
@@ -144,15 +146,14 @@ observations, package inventory notes, and the next technical tasks.
 
 ## Immediate next steps
 
-1.  Continue static inspection of the downloaded archive:
-    version/scatter metadata, `vendor.map`, installed-files lists, and
-    checksum configuration.
-2.  Compare its partition map with read-only metadata from the actual
-    phone.
-3.  Research a supported readback method for this exact MT6768 Motorola
-    variant while the bootloader is locked.
-4.  Verify the candidate firmware against the handset's exact
-    variant/channel/build before relying on it as a restore package.
+1. Run the pending host-side image signature/size inspection and check
+   availability of image-analysis tools.
+2. Continue static inspection of `vendor.map`, RSA scatter metadata, and
+   firmware version/variant metadata.
+3. Research a supported readback method for this exact MT6768 Motorola
+   variant while the bootloader remains locked, if possible.
+4. Verify the candidate firmware against the handset's exact
+   variant/channel/build before relying on it as a restore package.
 
 ## Safety rules
 
@@ -165,3 +166,90 @@ observations, package inventory notes, and the next technical tasks.
     are platform modules or essential system components.
 -   Keep the full SoC ID, generated unlock key, IMEI, serial number, and
     calibration data private.
+
+## Additional inspection findings (2026-12-18)
+
+### Scatter versus live handset partition map
+
+The user supplied the full relevant output from `MT6768_Android_scatter.txt`.
+Its header declares `MT6768`, project `penangf`, storage `EMMC`. The scatter
+contains A/B entries and a `super` partition of `0x200000000` bytes (8 GiB).
+Selected scatter sizes match the live device mapping:
+
+| Partition | Scatter size | Live by-name mapping |
+|---|---:|---|
+| `nvcfg` | `0x02000000` (32 MiB) | `/dev/block/mmcblk0p16` |
+| `nvdata` | `0x04000000` (64 MiB) | `/dev/block/mmcblk0p17` |
+| `persist` | `0x03000000` (48 MiB) | `/dev/block/mmcblk0p18` |
+| `proinfo` | `0x00300000` (3 MiB) | `/dev/block/mmcblk0p33` |
+| `nvram` | `0x04000000` (64 MiB) | `/dev/block/mmcblk0p35` |
+| `rfcal` | `0x00300000` (3 MiB) | `/dev/block/mmcblk0p36` |
+| `cid` | `0x00020000` (128 KiB) | `/dev/block/mmcblk0p37` |
+| `super` | `0x200000000` (8 GiB) | `/dev/block/mmcblk0p62` |
+
+This is a strong structural match between the candidate package and the
+handset, but not proof of exact carrier/build compatibility or archive
+authenticity. The table is a selected comparison, not a complete partition
+map validation. The live `ls -l /dev/block/by-name` output establishes
+symlink targets, not readable partition contents or independently measured
+partition sizes.
+
+The scatter's A/B layout defines separate `_a` and `_b` partitions for
+several boot and low-level firmware components. The archive supplies images
+for many A-side entries (for example `boot_a`, `vbmeta_a`, `md1img_a`,
+`spmfw_a`, `scp_a`, `sspm_a`, `gz_a`, `lk_a`, `dtbo_a`, and `tee_a`) while
+corresponding B-side entries are listed with `file_name: NONE` and
+`is_download: false`. `vendor_boot_a` and `vendor_boot_b` are also listed
+without supplied images. The batch script targets A-side partitions, while
+the handset was observed running slot B. Do not infer that this package
+updates/restores both slots.
+
+### ADB raw-partition access limitations
+
+Read-only diagnostics on the handset returned:
+
+- `adb shell id`: `uid=2000(shell)` with SELinux context
+  `u:r:shell:s0`.
+- `su` is inaccessible or not found; no usable root path was observed.
+- Sensitive block nodes such as `cid`, `nvcfg`, `nvdata`, `persist`,
+  `rfcal`, and `super` are `root:root` mode `0600`.
+- `nvram` and `proinfo` are `root:system` mode `0660`; the ADB shell user
+  is not a member of `system`.
+- `blockdev --getsize64` against the selected device-specific partitions
+  returned `Permission denied`.
+- `cat /proc/partitions` also returned `Permission denied`.
+
+This is consistent with a production, non-root Android build. Do not try to
+bypass these restrictions or alter node permissions. No raw partition
+contents or device-unique backups have been obtained.
+
+### Checksum tooling and vendor inventory
+
+`Checksum.ini` declares `VERSION=V1`, `TOOL=v5.2228.00`,
+`Change_ID=1697040440`, and `CHECKSUM_SWITCH=1`. It lists 16-bit-looking
+hexadecimal values for the images used by the batch script (preloader,
+A-slot vbmeta/firmware/boot images, logo, super, and userdata). These values
+are not cryptographic signatures and do not authenticate the archive.
+
+`CheckSum_Gen` was extracted for identification to
+`/tmp/penangf-CheckSum_Gen`; `file` identifies it as a dynamically linked
+x86-64 ELF executable, not stripped, BuildID
+`ce498b61853543a266c1452a13d1562126ea22c4`. Its strings reference
+`libflashtool.so` and MediaTek Download Agent/scatter APIs including
+`DL_LoadScatter`, `DL_AutoLoadRomImages`, and `DL_CalculateROMsMemBuf`.
+It has not been executed. Its exact checksum algorithm remains unverified.
+
+The `installed-files-vendor.txt` listing shows substantial MediaTek and
+vendor-specific content, including Mali GLES libraries, MediaTek RIL/radio
+libraries, camera HAL and sensor-tuning files, neural-network components,
+Wi-Fi driver modules, and Widevine DRM components. This supports the
+project strategy of preserving the matching vendor implementation while
+replacing the Android system layer, subject to ROM/GSI compatibility.
+
+### Next inspection
+
+The user will run a read-only host-side inspection of image signatures (first
+four bytes), archive image sizes, and availability of `file`, `simg2img`,
+`lpdump`, `unpack_bootimg`, and `avbtool`. No large images need to be
+extracted for that initial check. No phone writes or unlock operations have
+occurred.
