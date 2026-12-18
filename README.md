@@ -17,37 +17,22 @@ unlocking or flashing. No rush and no destructive experimentation.
 
 ## Device at a glance
 
-  --------------------------------------------------------------------------------------------------------
-  Property                            Observed value
-  ----------------------------------- --------------------------------------------------------------------
-  Model                               Motorola moto g23 XT2333-3
-
-  Codename                            `penangf`
-
-  Product                             `penangf_gpn`
-
-  SoC                                 MediaTek MT6768
-
-  Hardware revision                   PVT
-
-  Android                             13
-
-  Build                               `THA33.31-32`
-
-  Incremental                         `91`
-
-  Fingerprint                         `motorola/penangf_gpn/penangf:13/THA33.31-32/91:user/release-keys`
-
-  Carrier/channel                     `teleu`
-
-  Current slot                        B (`_b`)
-
-  Bootloader                          Locked
-
-  Fastboot mode                       Bootloader Fastboot, not FastbootD
-
-  Storage/update model                A/B, Virtual A/B, dynamic partitions
-  --------------------------------------------------------------------------------------------------------
+| Property | Observed value |
+|---|---|
+| Model | Motorola moto g23 XT2333-3 |
+| Codename | `penangf` |
+| Product | `penangf_gpn` |
+| SoC | MediaTek MT6768 |
+| Hardware revision | PVT |
+| Android | 13 |
+| Build | `THA33.31-32` |
+| Incremental | `91` |
+| Fingerprint | `motorola/penangf_gpn/penangf:13/THA33.31-32/91:user/release-keys` |
+| Carrier/channel | `teleu` |
+| Current slot | B (`_b`) |
+| Bootloader | Locked |
+| Fastboot mode | Bootloader Fastboot, not FastbootD |
+| Storage/update model | A/B, Virtual A/B, dynamic partitions |
 
 The phone was factory-reset by its previous owner before project setup.
 The user reports no personal data remains. **Firmware and
