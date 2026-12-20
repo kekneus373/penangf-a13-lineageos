@@ -40,8 +40,7 @@ device-specific partitions have not yet been backed up.**
 
 ## Current status
 
-`<badge>`{=html}Stage 2 --- firmware validation and recovery
-planning`</badge>`{=html}
+**Stage 2 — firmware validation and recovery planning; ROM target selected for research.**
 
 -   [x] Device identity and Android build recorded.
 -   [x] ADB and Fastboot communication confirmed.
@@ -57,7 +56,7 @@ planning`</badge>`{=html}
 -   [ ] Establish safe backup/readback of device-unique partitions.
 -   [ ] Establish a reliable stock recovery path.
 -   [ ] Verify unlock procedure from primary source.
--   [ ] Verify a compatible no-GApps LineageOS build or GSI.
+-   [ ] Verify the dedicated unofficial LineageOS 21 (`penangf`) build as the primary target; retain a compatible GSI as fallback.
 -   [ ] Plan and perform installation only after explicit review.
 -   [ ] Validate hardware and Google-free operation.
 
@@ -119,8 +118,7 @@ backup of the phone's unique partition contents.
 2.  **Validate stock firmware and back up device-specific data** ---
     current stage.
 3.  **Verify bootloader unlock feasibility** --- not started.
-4.  **Research and verify a compatible no-GApps LineageOS build/GSI**
-    --- not started.
+4.  **Research and verify a compatible no-GApps ROM** --- primary target is the community unofficial LineageOS 21 build for `penangf`; GSI remains a fallback. Package and installation procedure are not yet verified.
 5.  **Prepare an exact installation/recovery plan; unlock and flash only
     with approval** --- not started.
 6.  **Test hardware, stability, updates, and Google-free operation** ---
@@ -131,14 +129,11 @@ observations, package inventory notes, and the next technical tasks.
 
 ## Immediate next steps
 
-1. Run the pending host-side image signature/size inspection and check
-   availability of image-analysis tools.
-2. Continue static inspection of `vendor.map`, RSA scatter metadata, and
-   firmware version/variant metadata.
-3. Research a supported readback method for this exact MT6768 Motorola
-   variant while the bootloader remains locked, if possible.
-4. Verify the candidate firmware against the handset's exact
-   variant/channel/build before relying on it as a restore package.
+1. Verify the actual unofficial LineageOS 21 package announced for `penangf` (maintainer, exact device/variant, build date, download provenance, checksum/signature, and release notes).
+2. Read the complete LOSR installation and recovery procedure, including prerequisites, firmware/vendor expectations, slot handling, known bugs, and rollback instructions.
+3. Verify the community bootloader-unlock method against its primary research/documentation and the exact XT2333-3 variant.
+4. Continue resolving a trustworthy stock restore path and device-unique partition backup strategy. The downloaded TELEU archive remains a candidate, not a verified exact-build restore package.
+5. Only after those checks, produce a device-specific, reviewed command plan. No unlock or flash yet.
 
 ## Safety rules
 
@@ -324,7 +319,142 @@ metadata inside `super.img` before deciding how it relates to the separate
 archive file. Do not flash `vendor.img` independently based only on its
 filename or AVB descriptor.
 
-Next safe host-side step: inspect/extract the LP metadata from `super.img`
-using the installed Android sparse/LP tools, after checking available disk
-space. Avoid converting the full 8 GiB sparse image unless necessary. No
-phone unlock, flash, erase, format, or raw partition read has occurred.
+Historical note: this was the next step before LP inspection. It has since
+been completed: `super.img` was converted locally, LP metadata was read, and
+the separate `vendor.img` / `system_other.img` files were compared byte for
+byte with their corresponding extents. No phone unlock, flash, erase, format,
+or raw partition read has occurred.
+
+
+## Follow-up findings and project direction (2026-12-18 to 2026-12-20)
+
+### Sparse-image conversion and logical-partition metadata
+
+The user checked disk space before conversion:
+
+- `df -h .` and `df -h /tmp` both showed the same disk-backed filesystem (`/dev/sda3`), with approximately 247 GiB available. `/tmp` is not a RAM filesystem.
+- `lpdump super.img` could not parse the Android sparse container directly and reported `Logical partition metadata has invalid geometry magic signature`.
+- `simg2img super.img super.raw.img` succeeded. The resulting raw image was approximately 8.0 GiB.
+- `lpdump super.raw.img` succeeded and reported metadata version `10.2`, metadata size 872 bytes, maximum metadata size 65,536 bytes, metadata slot count 3, and header flag `virtual_ab_device`.
+
+**Important scope limitation:** this metadata was extracted from the downloaded candidate archive's `super.img`, not from the live handset. It describes the archive, not the phone's current logical-partition state.
+
+The archive's LP metadata reported:
+
+| Logical partition | Group | Extent sectors | Physical start sector | State |
+|---|---|---:|---:|---|
+| `product_a` | `main_a` | 4,631,512 | 2,048 | Non-empty |
+| `product_b` | `main_b` | 0 | — | Empty |
+| `system_a` | `main_a` | 4,927,672 | 4,634,624 | Non-empty |
+| `system_b` | `main_b` | 284,384 | 9,564,160 | Non-empty, much smaller |
+| `vendor_a` | `main_a` | 1,626,744 | 9,848,832 | Non-empty |
+| `vendor_b` | `main_b` | 0 | — | Empty |
+
+Other metadata:
+
+- `super` block device size: 8,589,934,592 bytes (8 GiB).
+- Groups `main_a` and `main_b` each declare maximum size 8,587,837,440 bytes.
+- Default group maximum size is 0.
+- Metadata slot count 3 is a metadata-copy/slot parameter; it does **not** mean the handset has three Android boot slots.
+- Header flag `virtual_ab_device` is consistent with Virtual A/B metadata, but this is still the candidate archive's metadata.
+
+The layout is asymmetric: full `product_a`, `system_a`, and `vendor_a` extents; empty `product_b` and `vendor_b`; and a much smaller `system_b`. Do not assume this is the live handset's layout or infer that the handset's active slot B is incomplete. We have not read the phone's `super` partition.
+
+### Exact duplicate-image comparisons within the archive
+
+The user extracted and expanded `vendor.img` and `system_other.img`, then extracted the corresponding byte ranges from `super.raw.img` using the LP metadata offsets:
+
+- `vendor.img` expanded size: 832,892,928 bytes.
+- `vendor_a` extent size: 1,626,744 sectors × 512 bytes = 832,892,928 bytes.
+- `system_other.img` expanded size: 145,604,608 bytes.
+- `system_b` extent size: 284,384 sectors × 512 bytes = 145,604,608 bytes.
+
+Both byte-for-byte comparisons using `cmp` succeeded:
+
+- `vendor.raw.img` == extracted `vendor_a.extent.img` (`vendor images MATCH`).
+- `system_other.raw.img` == extracted `system_b.extent.img` (`system_other images MATCH`).
+
+Therefore, inside this archive, `vendor.img` is an exact duplicate representation of the `vendor_a` logical partition contents, and `system_other.img` is an exact duplicate representation of the `system_b` logical partition contents. These are not additional physical partitions. This does not establish that either image should be flashed independently; the included batch script's behavior and the LP layout must still be considered. Keep the original sparse images and raw conversion/extraction files clearly distinguished.
+
+### Additional live Android / Treble / linker observations
+
+A separate, correctly sequenced set of read-only ADB commands confirmed:
+
+| Property | Value |
+|---|---|
+| `ro.build.version.release` | `13` |
+| `ro.build.version.sdk` | `33` |
+| `ro.build.fingerprint` | `motorola/penangf_gpn/penangf:13/THA33.31-32/91:user/release-keys` |
+| `ro.boot.slot_suffix` | `_b` |
+| `ro.boot.dynamic_partitions` | `true` |
+| `ro.virtual_ab.enabled` | `true` |
+| `ro.treble.enabled` | `true` |
+| `ro.product.cpu.abi` | `arm64-v8a` |
+| `ro.vndk.version` | `31` |
+| `ro.vendor.vndk.version` | Empty/unset |
+| `ro.vendor.build.version.sdk` | `31` |
+| `ro.product.first_api_level` | `33` |
+| `ro.board.platform` | `mt6768` |
+
+The `ro.vendor.build.version.sdk=31` / `ro.vndk.version=31` values indicate an Android 12-era vendor interface level, while the running system reports Android 13 / SDK 33. This is a compatibility clue, not sufficient proof that a particular GSI or ROM will work. The empty `ro.vendor.vndk.version` should be recorded as unset rather than guessed.
+
+The first attempt to locate linker configuration under `/system/etc/ld.config*` failed; that path is not where this device exposes the active configuration. The device has the expected dynamic linker binaries:
+
+- `/system/bin/linker` -> `/apex/com.android.runtime/bin/linker`
+- `/system/bin/linker64` -> `/apex/com.android.runtime/bin/linker64`
+
+The active configuration exists at `/linkerconfig/ld.config.txt`. Listing `/linkerconfig/` itself was denied to the shell user, but `ls -l /linkerconfig/ld.config.txt` and reading it with `grep` succeeded. The `[vendor]` section begins at line 584 and reports:
+
+- `namespace.default.isolated = true`
+- `namespace.default.visible = true`
+- search paths `/odm/${LIB}`, `/vendor/${LIB}`, `/vendor/${LIB}/hw`, `/vendor/${LIB}/egl`
+- permitted paths include `/odm`, `/vendor`, and `/system/vendor`
+- linked namespaces include `rs`, `system`, `vndk`, and `com_android_neuralnetworks`
+
+This confirms a conventional isolated vendor linker namespace and its search paths. It does not independently prove ROM/GSI compatibility. No further linker-configuration archaeology is currently planned unless a specific ROM prerequisite requires it.
+
+### ROM target decision and community research leads (2026-12-20)
+
+The user has selected **a dedicated unofficial LineageOS 21 build for `penangf` as the primary target**, with a compatible GSI only as a fallback. This better matches the original goal of a reasonably complete AOSP/LineageOS experience without manually assembling replacements for basic apps.
+
+Community research surfaced these leads:
+
+- A 4PDA Moto G23 / XT2333-3 discussion contains a LineageOS 21.0 unofficial announcement, identified in the conversation as post #342.
+- The announcement was attributed to maintainer `HollowAOSP`, with a build dated 2025-10-12 and announcement dated 2025-10-13.
+- The announcement directs installation through LOSR (LineageOS Recovery).
+- Credits in the announcement include CaffeineNoodle, smiley9000, Shomy, and Qiratdahaf.
+- A community LOSR/TWRP recovery documentation page and a custom-bootloader documentation page were also found. The recovery notes describe use of `vendor_boot`; the custom-bootloader documentation warns that prebuilt versions may be firmware-specific.
+
+**Verification status:** these are research leads reported from community pages, not yet a fully verified installation plan. The actual ROM binary, download URL, checksum/signature, current availability, exact device/variant support, maintainer status, installation steps, required firmware base, and known issues still need direct inspection. Do not describe this as official LineageOS; it is an unofficial community build. Do not assume that a forum announcement alone proves compatibility with this handset's `teleu` channel/build.
+
+The community unlock project is another lead, but the exact unlock method, primary-source implementation, supported device variants, prerequisites, and wipe behavior must be independently verified. The fact that `fastboot oem get_key` responds is not proof that the unlock sequence is safe or applicable.
+
+### Slot B and OTA history: interpretation cautions
+
+The handset was observed booted on slot B. The asymmetrical LP metadata described above belongs only to the downloaded archive. **The live handset's `super` metadata has not been read**, so do not claim that the phone's slot B is incomplete or damaged.
+
+The user reports that the phone apparently never received OTA updates; the reason and history are unknown. This does not establish a slot problem. Possible explanations should not be asserted without evidence. The user does not want to connect the handset to a network merely to check for OTA updates; respect that preference and do not ask them to do so as a diagnostic shortcut.
+
+### Agreed working style / scope control
+
+The user prefers a practical, trustworthy, device-near installation guide in the style of careful community/4PDA instructions, rather than open-ended reverse engineering or improvised tool use. They have flashed phones before and are comfortable following a well-documented procedure, but want to reduce the risk of bricking this relatively valuable device.
+
+Keep research proportional. Do not continue inspecting Android internals merely because more data can be collected. Gather only what is needed to:
+1. verify the exact ROM package and target variant;
+2. understand its complete installation/recovery procedure and prerequisites;
+3. verify the bootloader unlock procedure;
+4. establish a credible stock restore route and protect device-unique data;
+5. produce a clear, sequential, reviewed installation plan with explicit stop conditions.
+
+Avoid ambiguous or contradictory SP Flash Tool procedures, especially any instruction involving “Format All,” uncertain Download Agent/authentication settings, or conflicting operation modes. Do not improvise. The user explicitly rejects speculative SP Flash Tool experimentation and does not want an OTA check over the network.
+
+### Revised next actions
+
+1. Inspect the actual unofficial LineageOS 21 package and announcement: exact download artifact, filename, size, checksum/signature, release notes, maintainer/source, target device/product, and date.
+2. Read the full LOSR installation guide and relevant user reports. Record exact prerequisites, required stock firmware/vendor base, slot expectations, fastboot vs fastbootd requirements, `vendor_boot` handling, AVB/vbmeta handling, data wipe, encryption, known bugs, and rollback path. Do not copy commands into a plan until each target is understood.
+3. Verify the community unlock method against original research/source code and confirm applicability to XT2333-3 / `penangf` / `teleu` / current build. Record exact wipe behavior.
+4. Resolve the stock firmware archive discrepancy and find a credible restore procedure for this exact channel/build. The downloaded archive is not yet a verified restore package.
+5. Determine whether a supported, non-bypass method exists to back up device-unique partitions; do not bypass production ADB permissions or authentication.
+6. Only after these checks, prepare a sequential, device-specific plan and obtain explicit approval before unlocking or flashing.
+
+**No unlock, flash, erase, format, partition write, OTA check, or device-unique raw partition backup has occurred as of 2026-12-20.**
